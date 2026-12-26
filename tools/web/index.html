@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cashback Tracker</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #fff; --text: #1b1d22; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #0f766e; --accent-soft: #ccfbf1; --warn: #b45309; --bad: #b91c1c;
+    --hsbc: #db0011; --icici: #f37021;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --panel: #181b21; --text: #e8eaed; --muted: #9aa0a6; --line: #2a2f37; --accent-soft: #134e4a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 16px 28px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  header .meta { color: var(--muted); font-size: 12px; }
+  button, select, input { font: inherit; color: inherit; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; cursor: default; }
+  select, input { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px 28px 60px; }
+  .row { display: flex; gap: 16px; flex-wrap: wrap; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+  .hero { flex: 1 1 260px; background: linear-gradient(135deg, #0f766e, #134e4a); color: #fff; border: 0; }
+  .hero .big { font-size: 34px; font-weight: 700; margin: 4px 0; }
+  .hero .sub { opacity: .85; }
+  .card { flex: 1 1 320px; border-top: 4px solid var(--line); cursor: pointer; }
+  .card.sel { outline: 2px solid var(--accent); }
+  .card.HSBC { border-top-color: var(--hsbc); }
+  .card.ICICI { border-top-color: var(--icici); }
+  .card h3 { margin: 0 0 2px; font-size: 16px; }
+  .muted { color: var(--muted); }
+  .earned { font-size: 24px; font-weight: 700; color: var(--accent); margin: 8px 0 2px; }
+  .bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 4px 0 10px; }
+  .bar > div { height: 100%; background: var(--accent); }
+  .bar.full > div { background: var(--warn); }
+  .tabs { display: flex; gap: 6px; margin: 26px 0 12px; }
+  .tabs button { background: transparent; color: var(--muted); border: 1px solid transparent; }
+  .tabs button.on { color: var(--text); border-color: var(--line); background: var(--panel); }
+  .badge { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 9px; background: var(--bad); color: #fff; font-size: 11px; margin-left: 4px; }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.refund td { color: var(--warn); }
+  tr.excl td { opacity: .5; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; background: var(--accent-soft); font-size: 12px; }
+  .note { font-size: 12px; color: var(--muted); }
+  .pos { color: var(--accent); }
+  .neg { color: var(--bad); }
+  .sms { white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .err { color: var(--bad); padding: 20px; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #111; color: #fff; padding: 10px 16px; border-radius: 8px; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cashback Tracker</h1>
+  <span class="meta" id="pulled"></span>
+  <select id="cycle"></select>
+  <button id="refresh">Refresh from phone</button>
+</header>
+<main id="app"><p class="muted">Loading…</p></main>
+<div id="toast"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Indian digit grouping: 114524 -> 1,14,524
+const rupees = p => (p < 0 ? "-" : "") + "₹" + (Math.abs(p) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const day = iso => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const epochDay = d => new Date(d * 86400000).toISOString().slice(0, 10);
+
+let data = null, cycleIdx = 0, tab = "cycle", selectedCard = null, q = "", cat = "", cardFilter = "";
+
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; setTimeout(() => t.style.display = "none", 3500); }
+
+async function load() {
+  const r = await fetch("/api/data");
+  data = await r.json();
+  render();
+}
+
+$("#refresh").onclick = async () => {
+  const b = $("#refresh"); b.disabled = true; b.textContent = "Pulling…";
+  try {
+    const r = await fetch("/api/refresh", { method: "POST" });
+    const j = await r.json();
+    toast(j.message);
+    if (j.ok) await load();
+  } catch (e) { toast("Refresh failed: " + e); }
+  b.disabled = false; b.textContent = "Refresh from phone";
+};
+$("#cycle").onchange = e => { cycleIdx = +e.target.value; render(); };
+
+function render() {
+  const app = $("#app");
+  if (data.error) { app.innerHTML = `<div class="panel err">${esc(data.error)}</div>`; return; }
+  $("#pulled").textContent = "Data pulled " + new Date(data.pulledAt).toLocaleString("en-IN");
+  const cards = data.engine.cards;
+  const txById = Object.fromEntries(data.txns.map(t => [t.id, t]));
+
+  const sel = $("#cycle");
+  if (!sel.options.length) {
+    const n = Math.max(0, ...cards.map(c => c.cycles.length));
+    for (let i = 0; i < n; i++) sel.add(new Option(i === 0 ? "Current cycle" : `${i} cycle${i > 1 ? "s" : ""} ago`, i));
+  }
+  sel.value = cycleIdx;
+
+  const cyc = cards.map(c => ({ card: c, cy: c.cycles[cycleIdx] })).filter(x => x.cy);
+  const total = cyc.reduce((s, x) => s + x.cy.cashbackPaise, 0);
+  const spend = cyc.reduce((s, x) => s + x.cy.spendPaise, 0);
+  const today = data.engine.today;
+
+  let html = `<div class="row">
+    <div class="panel hero">
+      <div class="sub">Estimated cashback, all cards</div>
+      <div class="big">${rupees(total)}</div>
+      <div class="sub">on ${rupees(spend)} spend · estimate, statement is the source of truth</div>
+    </div>`;
+  for (const { card, cy } of cyc) {
+    const daysLeft = Math.max(0, Math.round((new Date(cy.end) - new Date(today)) / 86400000));
+    const current = today >= cy.start && today <= cy.end;
+    html += `<div class="panel card ${card.bank} ${selectedCard === card.id ? "sel" : ""}" data-card="${card.id}">
+      <h3>${esc(card.nickname)} <span class="muted">····${esc(card.last4)}</span></h3>
+      <div class="muted">${day(cy.start)} – ${day(cy.end)}${current ? ` · ${daysLeft} days left` : ""}</div>
+      ${card.error ? `<div class="neg">${esc(card.error)}</div>` : `
+      <div class="earned">${rupees(cy.cashbackPaise)}</div>
+      <div class="muted">on ${rupees(cy.spendPaise)} · ${cy.lines.length} transactions</div>
+      ${cy.caps.map(cap => {
+        const pct = Math.min(100, cap.usedPaise / cap.capPaise * 100);
+        return `<div style="margin-top:10px">${esc(cap.key)} cap: ${rupees(cap.usedPaise)} of ${rupees(cap.capPaise)}</div>
+          <div class="bar ${pct >= 100 ? "full" : ""}"><div style="width:${pct}%"></div></div>`;
+      }).join("")}
+      ${cy.minSpendMet ? "" : `<div class="neg">Minimum cycle spend not met</div>`}`}
+    </div>`;
+  }
+  html += `</div>`;
+
+  const nUnparsed = data.unparsed.length;
+  html += `<div class="tabs">
+    ${["cycle:Cycle breakdown", "cats:By category", "all:All transactions", `unparsed:Unparsed${nUnparsed ? `<span class="badge">${nUnparsed}</span>` : ""}`]
+      .map(s => { const [k, l] = s.split(/:(.*)/s); return `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`; }).join("")}
+  </div>`;
+
+  if (tab === "cycle") {
+    const lines = cyc.filter(x => !selectedCard || x.card.id === selectedCard)
+      .flatMap(x => x.cy.lines.map(l => ({ l, t: txById[l.txnId], card: x.card })))
+      .filter(x => x.t)
+      .sort((a, b) => b.t.txnEpochDay - a.t.txnEpochDay || b.t.id - a.t.id);
+    html += `<p class="note">${selectedCard ? "Showing one card. Click it again to show all." : "Click a card above to filter."} Every number comes from the same rule engine as the app.</p>
+    <table><tr><th>Date</th><th>Card</th><th>Merchant</th><th>Category</th><th>Rule</th><th class="num">Amount</th><th class="num">Cashback</th></tr>
+    ${lines.map(({ l, t, card }) => `<tr class="${t.type !== "DEBIT" ? "refund" : ""}">
+      <td>${day(epochDay(t.txnEpochDay))}</td><td>${esc(card.nickname)}</td>
+      <td>${esc(t.merchantNorm)}<div class="note">${esc(t.merchantRaw)}</div></td>
+      <td><span class="chip">${esc(t.category)}</span></td>
+      <td>${esc(l.ruleId ?? "–")}<div class="note">${esc(l.note)}</div></td>
+      <td class="num">${t.type !== "DEBIT" ? "-" : ""}${rupees(t.amountPaise)}</td>
+      <td class="num ${l.earnedPaise < 0 ? "neg" : "pos"}">${rupees(l.earnedPaise)}</td></tr>`).join("")}
+    </table>`;
+  }
+
+  if (tab === "cats") {
+    const agg = {};
+    for (const x of cyc) for (const l of x.cy.lines) {
+      const t = txById[l.txnId]; if (!t) continue;
+      const k = t.category; agg[k] ??= { spend: 0, cb: 0, n: 0 };
+      agg[k].spend += t.type === "DEBIT" ? t.amountPaise : -t.amountPaise; agg[k].cb += l.earnedPaise; agg[k].n++;
+    }
+    const maxSpend = Math.max(1, ...Object.values(agg).map(a => a.spend));
+    html += `<div class="cats">${Object.entries(agg).sort((a, b) => b[1].spend - a[1].spend).map(([k, a]) => `
+      <div class="panel"><b>${esc(k)}</b> <span class="muted">· ${a.n}</span>
+        <div class="bar"><div style="width:${Math.max(0, a.spend / maxSpend * 100)}%"></div></div>
+        ${rupees(a.spend)} spent · <span class="pos">${rupees(a.cb)}</span> back</div>`).join("")}</div>`;
+  }
+
+  if (tab === "all") {
+    const cats = [...new Set(data.txns.map(t => t.category))].sort();
+    const cardName = Object.fromEntries(cards.map(c => [c.id, c.nickname]));
+    const shown = data.txns.filter(t =>
+      (!q || (t.merchantNorm + " " + t.merchantRaw).toLowerCase().includes(q.toLowerCase())) &&
+      (!cat || t.category === cat) && (!cardFilter || String(t.cardId) === cardFilter));
+    const sum = shown.reduce((s, t) => s + (t.type === "DEBIT" ? t.amountPaise : -t.amountPaise), 0);
+    html += `<div class="filters">
+      <input id="q" placeholder="Search merchant" value="${esc(q)}">
+      <select id="cat"><option value="">All categories</option>${cats.map(c => `<option ${c === cat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+      <select id="cardf"><option value="">All cards</option>${cards.map(c => `<option value="${c.id}" ${String(c.id) === cardFilter ? "selected" : ""}>${esc(c.nickname)}</option>`).join("")}</select>
+      <span class="muted" style="align-self:center">${shown.length} transactions · ${rupees(sum)}</span>
+    </div>
+    <table><tr><th>Date</th><th>Card</th><th>Merchant</th><th>Category</th><th class="num">Amount</th></tr>
+    ${shown.map(t => `<tr class="${t.type !== "DEBIT" ? "refund" : ""} ${t.excluded ? "excl" : ""}">
+      <td>${day(epochDay(t.txnEpochDay))}</td><td>${esc(cardName[t.cardId] ?? `${t.bank} ${t.last4} (no card)`)}</td>
+      <td>${esc(t.merchantNorm)}<div class="note">${esc(t.merchantRaw)}</div></td>
+      <td><span class="chip">${esc(t.category)}</span>${t.categorySource === "USER" ? ' <span class="note">edited</span>' : ""}${t.international ? ' <span class="note">intl</span>' : ""}</td>
+      <td class="num">${t.type !== "DEBIT" ? "-" : ""}${rupees(t.amountPaise)}</td></tr>`).join("")}
+    </table>`;
+  }
+
+  if (tab === "unparsed") {
+    html += nUnparsed === 0 ? `<div class="panel muted">Nothing unparsed. Every bank SMS was parsed or ignored.</div>` :
+      data.unparsed.map(u => `<div class="panel" style="margin-bottom:10px">
+        <b>${esc(u.sender)}</b> <span class="muted">· ${esc(u.reason)} · ${new Date(u.receivedAt).toLocaleString("en-IN")}</span>
+        <div class="sms" style="margin-top:6px">${esc(u.body)}</div></div>`).join("");
+  }
+
+  app.innerHTML = html;
+  app.querySelectorAll("[data-card]").forEach(el => el.onclick = () => {
+    const id = +el.dataset.card; selectedCard = selectedCard === id ? null : id; tab = "cycle"; render();
+  });
+  app.querySelectorAll("[data-tab]").forEach(el => el.onclick = () => { tab = el.dataset.tab; render(); });
+  const qi = $("#q"); if (qi) { qi.oninput = e => { q = e.target.value; render(); $("#q").focus(); $("#q").setSelectionRange(q.length, q.length); }; }
+  const ci = $("#cat"); if (ci) ci.onchange = e => { cat = e.target.value; render(); };
+  const cf = $("#cardf"); if (cf) cf.onchange = e => { cardFilter = e.target.value; render(); };
+}
+
+load().catch(e => $("#app").innerHTML = `<div class="panel err">${esc(e)}</div>`);
+</script>
+</body>
+</html>

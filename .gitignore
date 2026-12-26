@@ -1,0 +1,29 @@
+# Build output
+build/
+out/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+
+# Local machine config
+local.properties
+.DS_Store
+
+# IDE: keep only the shared run configurations
+.idea/*
+!.idea/runConfigurations/
+*.iml
+
+# Signing keys and secrets
+*.jks
+*.keystore
+*.pem
+.env
+
+# Phone tool output. Contains SMS text and transactions, never commit.
+tools/out/
+tools/.last_device
+*.db
+*.db-wal
+*.db-shm
